@@ -849,6 +849,7 @@ fn simd_matches_scalar_malformed_and_fuzz() {
 #[ignore = "benchmark"]
 fn bcpack_throughput_compare() {
     let t = Tables::builtin().unwrap();
+    let production = crate::bcpack::Tables::builtin().unwrap();
     #[cfg(target_arch = "x86_64")]
     let has_avx2 = std::arch::is_x86_feature_detected!("avx2");
     #[cfg(not(target_arch = "x86_64"))]
@@ -870,10 +871,10 @@ fn bcpack_throughput_compare() {
         ("Real-shaped compressible (~42-56% ratio)", true),
         ("High-entropy stress (~100-152% ratio)", false),
     ] {
-        println!("\n=== {mode_name} (median of 5 trials, 1 core) ===");
+        println!("\n=== {mode_name} (MiB/s, median of 5 trials, 1 core) ===");
         println!(
-            "{:<4} | {:>7} | {:>10} | {:>10} | {:>10} | {:>10} | {:>8}",
-            "Fmt", "Ratio", "Sc lanes", "AVX2 lanes", "Sc full", "SIMD full", "Speedup"
+            "{:<4} | {:>7} | {:>10} | {:>10} | {:>10} | {:>10} | {:>10} | {:>11}",
+            "Fmt", "Ratio", "Sc lanes", "AVX2 lanes", "Sc full", "Ref auto", "WinMac", "WinMac / Sc"
         );
         for &bc in &[1u8, 3, 4, 5, 6, 7] {
             let (block_sz, widths, per) = bc_params(bc);
@@ -888,7 +889,15 @@ fn bcpack_throughput_compare() {
             let iters = 10usize;
             let out_mb = (blocks * block_sz * iters) as f64 / (1024.0 * 1024.0);
 
+            // This module belongs to the reference decoder. Check the public entry
+            // point on the exact timed input before collecting throughput samples.
+            let mut expected = vec![0u8; dst.len()];
+            decode_impl(bc, &src, &mut expected, &t, false).unwrap();
             decode(bc, &src, &mut dst, &t).unwrap();
+            assert!(dst == expected, "BC{bc} {mode_name}: reference dispatch mismatch");
+            dst.fill(0xa5);
+            crate::bcpack::decode(bc, &src, &mut dst, &production).unwrap();
+            assert!(dst == expected, "BC{bc} {mode_name}: WinMac decode mismatch");
 
             let sc_lanes_mbs = median_mbs(out_mb, 5, || {
                 for _ in 0..iters {
@@ -931,15 +940,23 @@ fn bcpack_throughput_compare() {
                 }
             });
 
+            let production_mbs = median_mbs(out_mb, 5, || {
+                for _ in 0..iters {
+                    crate::bcpack::decode(bc, &src, &mut dst, &production).unwrap();
+                    std::hint::black_box(&dst);
+                }
+            });
+
             let ratio = 100.0 * src.len() as f64 / dst.len() as f64;
             println!(
-                "BC{bc:<2} | {:>6.1}% | {:>8.1}/s | {:>8.1}/s | {:>8.1}/s | {:>8.1}/s | {:>7.2}x",
+                "BC{bc:<2} | {:>6.1}% | {:>8.1}/s | {:>8.1}/s | {:>8.1}/s | {:>8.1}/s | {:>8.1}/s | {:>10.2}x",
                 ratio,
                 sc_lanes_mbs,
                 avx2_lanes_mbs,
                 sc_full_mbs,
                 simd_full_mbs,
-                simd_full_mbs / sc_full_mbs,
+                production_mbs,
+                production_mbs / sc_full_mbs,
             );
         }
     }
