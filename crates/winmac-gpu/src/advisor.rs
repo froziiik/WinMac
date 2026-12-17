@@ -92,6 +92,12 @@ impl State {
         }
     }
 
+    // A hidden panel never updates last_panel. Avoid sorting its window on every present.
+    fn panel_due(&self, now: Instant, visible: bool, alerts: bool) -> bool {
+        (visible || alerts)
+            && self.last_panel.is_none_or(|t| now.duration_since(t) >= REFRESH_EVERY)
+    }
+
     fn summary(&self, mem: MemorySnapshot) -> Summary {
         if self.samples_ms.is_empty() {
             return Summary {
@@ -193,14 +199,12 @@ pub(crate) fn record_frame(frame: u64, present_ms: f64) {
             );
         }
     }
-    let due = state.last_panel.is_none_or(|t| now.duration_since(t) >= REFRESH_EVERY);
-    if !due {
+    let visible = VISIBLE.load(Ordering::Acquire);
+    if !state.panel_due(now, visible, auto_alerts_enabled()) {
         return;
     }
     let summary = state.summary(mem);
-    let show = VISIBLE.load(Ordering::Acquire)
-        || (auto_alerts_enabled() && summary.limiter != Limiter::Balanced);
-    if show {
+    if visible || summary.limiter != Limiter::Balanced {
         state.last_panel = Some(now);
         let hitches = state.hitch_count;
         drop(state);
@@ -274,6 +278,22 @@ mod tests {
         assert_eq!(classify(16.6, 18.0, over_mem), Limiter::Memory);
         assert_eq!(classify(20.0, 65.0, ok_mem), Limiter::Hitching);
         assert_eq!(classify(40.0, 45.0, ok_mem), Limiter::FrameTime);
+    }
+
+    #[test]
+    fn only_an_active_panel_or_alerts_need_a_refresh() {
+        let mut state = State::new();
+        let now = Instant::now();
+        assert!(!state.panel_due(now, false, false));
+        assert!(state.panel_due(now, true, false));
+        assert!(state.panel_due(now, false, true));
+
+        state.last_panel = Some(now);
+        assert!(!state.panel_due(now, true, true));
+        let next = now + REFRESH_EVERY;
+        assert!(!state.panel_due(next, false, false));
+        assert!(state.panel_due(next, true, false));
+        assert!(state.panel_due(next, false, true));
     }
 
     #[test]
