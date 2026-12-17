@@ -732,6 +732,7 @@ impl Shader {
             self.m.dedup_discards();
         }
         self.m.dedup_barriers();
+        self.m.guard_material_work(self.pixel);
         // The flags of what lowering made, as the module writes it: what only
         // unread values or never-taken edges used is not written.
         let uses = self.m.uses();
