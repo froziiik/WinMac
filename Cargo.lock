@@ -244,6 +244,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "fast-bcpack"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36114b8e8d6cb7ce2321b4374279e3d2f4160b83ddd597f693a46bfa581bd75f"
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -950,6 +956,7 @@ dependencies = [
  "winmac-loader",
  "winmac-pe",
  "winmac-shader",
+ "winmac-ultrawide",
 ]
 
 [[package]]
@@ -961,12 +968,16 @@ dependencies = [
  "tempfile",
  "thiserror",
  "toml",
+ "tracing",
  "tracing-subscriber",
 ]
 
 [[package]]
 name = "winmac-formats"
 version = "0.1.9"
+dependencies = [
+ "fast-bcpack",
+]
 
 [[package]]
 name = "winmac-game"
@@ -1008,6 +1019,8 @@ dependencies = [
 name = "winmac-hle"
 version = "0.1.9"
 dependencies = [
+ "blake3",
+ "fast-bcpack",
  "miniz_oxide",
  "opus-pure",
  "tempfile",
@@ -1089,6 +1102,13 @@ dependencies = [
  "windows-sys",
  "winmac-metal-host",
  "winmac-metal-proto",
+]
+
+[[package]]
+name = "winmac-ultrawide"
+version = "0.1.9"
+dependencies = [
+ "miniz_oxide",
 ]
 
 [[package]]

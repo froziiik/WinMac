@@ -4,14 +4,22 @@
 //! the user's cache directory (outside the repository).
 
 mod census;
+mod gi_ultra;
+#[cfg(windows)]
+mod first_person_fov;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod discovery;
 #[cfg(windows)]
 mod hooks;
 mod inspect;
+mod mods;
 // The title's mip streaming replaced whole (`WINMAC_MIPS_ON_CARD`).
 #[cfg(windows)]
 mod mips;
 #[cfg(windows)]
 mod prebuild;
+#[cfg(windows)]
+mod rain;
 mod replay;
 mod run;
 mod shader;
@@ -24,6 +32,8 @@ mod tables;
 #[cfg(windows)]
 mod translate;
 mod title_fixes;
+#[cfg(windows)]
+mod weather;
 
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -175,6 +185,13 @@ static ALLOC: winmac_gpu::heapprof::HeapProfile = winmac_gpu::heapprof::HeapProf
 
 fn main() -> Result<()> {
     winmac_core::logging::init("info");
+    struct LogShutdown;
+    impl Drop for LogShutdown {
+        fn drop(&mut self) {
+            winmac_core::logging::shutdown();
+        }
+    }
+    let _log_shutdown = LogShutdown;
     winmac_gpu::heapprof::init();
     // The audio recorder `run` starts for `WINMAC_AUDIO_CAPTURE`.
     #[cfg(all(windows, feature = "diagnostics"))]
