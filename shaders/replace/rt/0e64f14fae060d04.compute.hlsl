@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// skuza-oss and upstream contributors. WinMac heap adaptation 2026-12-13. See ../README.md.
 #include "../view_heap_layout.hlsli"
 // 0e64f14fae060d04 (CS_TraceShadowRays_Quarter): the program with its two walks of the light's structure replaced by
 // host ray queries.
@@ -29,7 +28,7 @@
 // round(63 sqrt(v)) << 2 | min(class, 3), where the console's is min(class, 3) << 6 | round(63 sqrt(v)), in every
 // store and read of it here; the tiled lighting reads the byte as a plain visibility (byte / 255), which the
 // console's layout breaks into blocks. The other replacements of the same atlas and its two translated writers
-// (e6ac855a4cddb16d and eb9a057a81d18c42, crates/shader/src/emit/by_hash/code.rs) take the same layout.
+// (e6ac855a4cddb16d and eb9a057a81d18c42, crates/winmac-shader/src/emit/by_hash/code.rs) take the same layout.
 static uint _4225;
 static bool _20866;
 
@@ -5693,7 +5692,7 @@ void comp_main()
                     }
                     _19399 = _20951;
                 }
-                uint4 _19400 = WaveActiveBallot(_19378);
+                uint4 _19400 = _19379; // host#3958: reuse pre-branch ballot
                 uint _19401 = _19400.x;
                 uint _19403 = WaveReadLaneAt(_19399, firstbitlow(_19401));
                 uint _19412 = _19403 + countbits(_19401 & ((WaveGetLaneIndex() >= 32u) ? 4294967295u : ((1u << (WaveGetLaneIndex() & 31u)) - 1u)));
@@ -5740,7 +5739,7 @@ void comp_main()
                             }
                             _19465 = _20950;
                         }
-                        uint4 _19466 = WaveActiveBallot(_19446);
+                        uint4 _19466 = _19447; // host#3958: reuse pre-branch ballot
                         if (!_19417)
                         {
                             uint _19477 = min(asuint(asfloat(_54.Load<uint>((min((((_118 + 448u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), NULL_SLOT);
