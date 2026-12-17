@@ -134,6 +134,8 @@ mod native_write_dests;
 #[cfg(windows)]
 pub(crate) mod metal;
 #[cfg(windows)]
+pub use metal::external_overlay;
+#[cfg(windows)]
 pub use metal::use_cache as use_metal_cache;
 #[cfg(any(windows, test))]
 mod metal_pass_samples;

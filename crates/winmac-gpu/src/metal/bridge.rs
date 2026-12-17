@@ -52,6 +52,7 @@ pub(crate) enum Call {
     PollMouse = 23,
     FlushArchive = 24,
     DualSense = 25,
+    ExtOverlay = 26,
 }
 
 /// `poll_mouse`'s: the AppKit mouse look's input since the last call: relative motion
@@ -122,6 +123,25 @@ pub(crate) struct PanelArgs {
     pub(crate) place: u64,
     pub(crate) inset: u64,
     pub(crate) value: u64,
+    pub(crate) ok: u64,
+}
+
+/// `ext_overlay`'s (entry 26): generic external ImGui overlay host.
+#[repr(C)]
+#[derive(Default, Clone, Copy, Debug)]
+pub(crate) struct ExtOverlayArgs {
+    pub(crate) op: u64,
+    pub(crate) handle: u64,
+    pub(crate) width: u64,
+    pub(crate) height: u64,
+    pub(crate) pixels: u64,
+    pub(crate) verts: u64,
+    pub(crate) vtx_count: u64,
+    pub(crate) indices: u64,
+    pub(crate) idx_count: u64,
+    pub(crate) cmds: u64,
+    pub(crate) cmd_count: u64,
+    pub(crate) vp_bits: u64,
     pub(crate) ok: u64,
 }
 
