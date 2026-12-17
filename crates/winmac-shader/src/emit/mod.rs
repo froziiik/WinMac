@@ -333,6 +333,7 @@ mod memory_tests;
 mod mesh_probe_tests;
 mod mesh_size;
 mod meshexact;
+mod own_bits;
 mod postfx;
 pub use postfx::{Strips, postfx_strips_for, with_postfx_strips};
 #[cfg(all(test, target_os = "macos"))]
