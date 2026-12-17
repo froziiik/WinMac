@@ -2,7 +2,9 @@
 
 This fork focuses on improving performance on older Apple Silicon Macs and reducing memory use on Macs with limited unified memory. For a 16 GB Mac, start with the [16 GB preset](docs/tuning.md) by setting `WINMAC_SET=16gb` before launching.
 
-Development happens on `fork`, the default branch. We keep [`main`](https://github.com/froziiik/winmac-light/tree/main) as a reference for the original WinMac code.
+Development happens on `fork`, the default branch. We keep [`main`](https://github.com/froziiik/WinMac-flash/tree/main) as a reference for the original WinMac code.
+
+**Mod & VISE support on native Metal:** WinMac Flash exports a generic external ImGui overlay ABI (`winmac_overlay_*`) rendered directly on Metal (zero D3DMetal overhead, compatible with MetalFX upscaling and frame generation). Pair it with [**VISEforMac**](https://github.com/froziiik/VISEforMac) by placing your VISE bundle in `target/vise/` (or setting `WINMAC_VISE_DIR=<dir>`) and launching with `WINMAC_VISE=1`.
 
 [Reproduce WinMac Flash and test its fastest settings](docs/LIGHT.md) · Includes commands for people and agents.
 
