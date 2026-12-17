@@ -1243,7 +1243,7 @@ static NTSTATUS make_layer(void *p)
 // The present pass: a full-screen triangle that samples the plane at the
 // nearest texel centre for each drawable pixel (composite.rs's rule), plus
 // an optional live FPS HUD pill (disable with WINMAC_METAL_FPS_OVERLAY=0).
-static id<MTLRenderPipelineState> present_pipeline, present_linear_pipeline, overlay_pipeline, fps_hud_pipeline, panel_pipeline;
+static id<MTLRenderPipelineState> present_pipeline, present_linear_pipeline, overlay_pipeline, fps_hud_pipeline, panel_pipeline, imgui_pipeline;
 // The counter's rows: 0 the frame rate and time,
 // 1 the Mac's CPU and the program's memory, 2 and 3 the pipeline queue while pipelines are being made, with a bar under
 // them. 32 glyphs a row; a glyph's top bit marks it dim (labels, units), the next one marks it on a chip of its own
@@ -1472,6 +1472,21 @@ static NSString *const PRESENT_SOURCE = @
     "    uint2 size = uint2(plane.get_width(), plane.get_height());\n"
     "    uint2 at = min(uint2(v.uv), size - 1);\n"
     "    return float4(plane.read(at).rgb, 1);\n"
+    "}\n"
+    // Generic external ImGui overlay (entry 26): ImDrawVert layout (20 bytes).
+    "struct ImGuiVert { float x; float y; float u; float v; uint col; };\n"
+    "struct ImGuiOut { float4 pos [[position]]; float2 uv; float4 col; };\n"
+    "vertex ImGuiOut imgui_vertex(uint vid [[vertex_id]], device const ImGuiVert *verts [[buffer(0)]], constant float2 &inv_vp [[buffer(1)]]) {\n"
+    "    ImGuiVert v = verts[vid];\n"
+    "    ImGuiOut o;\n"
+    "    o.pos = float4(v.x * inv_vp.x * 2.0 - 1.0, 1.0 - v.y * inv_vp.y * 2.0, 0.0, 1.0);\n"
+    "    o.uv = float2(v.u, v.v);\n"
+    "    o.col = float4(float(v.col & 0xFFu), float((v.col >> 8) & 0xFFu), float((v.col >> 16) & 0xFFu), float((v.col >> 24) & 0xFFu)) / 255.0;\n"
+    "    return o;\n"
+    "}\n"
+    "fragment float4 imgui_fragment(ImGuiOut in [[stage_in]], texture2d<float> tex [[texture(0)]]) {\n"
+    "    constexpr sampler s(filter::linear, address::clamp_to_edge);\n"
+    "    return in.col * tex.sample(s, in.uv);\n"
     "}\n";
 
 // What the environment asks for; the settings menu changes `fps_overlay_on` while the title runs (entry 18).
@@ -1801,6 +1816,15 @@ static id<MTLRenderPipelineState> make_present_pipeline(void)
     d.fragmentFunction = [library newFunctionWithName:@"panel_fragment"];
     d.colorAttachments[0].blendingEnabled = NO;
     panel_pipeline = [device newRenderPipelineStateWithDescriptor:d error:&e];
+    // Generic external ImGui overlay (entry 26): straight-alpha blend.
+    d.vertexFunction = [library newFunctionWithName:@"imgui_vertex"];
+    d.fragmentFunction = [library newFunctionWithName:@"imgui_fragment"];
+    d.colorAttachments[0].blendingEnabled = YES;
+    d.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+    d.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    d.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+    d.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    imgui_pipeline = [device newRenderPipelineStateWithDescriptor:d error:&e];
     return present_pipeline;
 }
 
@@ -2373,30 +2397,34 @@ static NTSTATUS panel(void *p)
     return 0;
 }
 
+#include "ext-overlay.h"
+
 // Draw panels over the picture using the counter's vertex program to position them.
 static void draw_panels(id<MTLRenderCommandEncoder> encoder, MTLViewport viewport)
 {
-    if ((!panels_shown && !rt_view_tex) || !panel_pipeline) return;
-    for (int i = 0; i <= PANELS; i++) {
-        // After the panels, the structure view's map: top left, 16 pixels in.
-        id<MTLTexture> t = i < PANELS ? panel_tex[i] : rt_view_tex;
-        if (!t) continue;
-        float tw = (float)viewport.width, th = (float)viewport.height, w = (float)t.width, h = (float)t.height;
-        float inset = i < PANELS ? (float)panel_inset[i] : 16.0f;
-        struct fps_hud_uniform u;
-        memset(&u, 0, sizeof u);
-        u64 place = i < PANELS ? panel_place[i] : 1;
-        u.rect[0] = place == 1 ? inset : floorf((tw - w) * 0.5f);
-        u.rect[1] = place == 0 ? floorf((th - h) * 0.5f) : inset;
-        u.rect[2] = w;
-        u.rect[3] = h;
-        u.inv_target[0] = tw > 0.0f ? 1.0f / tw : 0.0f;
-        u.inv_target[1] = th > 0.0f ? 1.0f / th : 0.0f;
-        [encoder setRenderPipelineState:panel_pipeline];
-        [encoder setVertexBytes:&u length:sizeof u atIndex:0];
-        [encoder setFragmentTexture:t atIndex:0];
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+    if ((panels_shown || rt_view_tex) && panel_pipeline) {
+        for (int i = 0; i <= PANELS; i++) {
+            // After the panels, the structure view's map: top left, 16 pixels in.
+            id<MTLTexture> t = i < PANELS ? panel_tex[i] : rt_view_tex;
+            if (!t) continue;
+            float tw = (float)viewport.width, th = (float)viewport.height, w = (float)t.width, h = (float)t.height;
+            float inset = i < PANELS ? (float)panel_inset[i] : 16.0f;
+            struct fps_hud_uniform u;
+            memset(&u, 0, sizeof u);
+            u64 place = i < PANELS ? panel_place[i] : 1;
+            u.rect[0] = place == 1 ? inset : floorf((tw - w) * 0.5f);
+            u.rect[1] = place == 0 ? floorf((th - h) * 0.5f) : inset;
+            u.rect[2] = w;
+            u.rect[3] = h;
+            u.inv_target[0] = tw > 0.0f ? 1.0f / tw : 0.0f;
+            u.inv_target[1] = th > 0.0f ? 1.0f / th : 0.0f;
+            [encoder setRenderPipelineState:panel_pipeline];
+            [encoder setVertexBytes:&u length:sizeof u atIndex:0];
+            [encoder setFragmentTexture:t atIndex:0];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+        }
     }
+    draw_ext_overlay(encoder, viewport);
 }
 
 // The frame-rate overlay of the last real frame, for the interpolated one.
@@ -9208,6 +9236,7 @@ __attribute__((visibility("default"))) const void *__wine_unix_call_funcs[] = {
     poll_mouse,
     flush_archive,
     wm_dualsense_call,
+    ext_overlay,
 };
 OBJC
 codesign -s - -f "$so" 2>/dev/null
