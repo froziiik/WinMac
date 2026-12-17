@@ -166,9 +166,11 @@ pub(crate) fn near_image(base: usize, size: usize, bytes: usize) -> Result<*mut 
         bail!("image too large for TLS thunks within rel32 reach");
     }
     let above = (base + size).next_multiple_of(GRANULE);
+    // Adapted from skuza-oss/vodka (#2830): multi-granule allocations below `base`
+    // must start at least `bytes.next_multiple_of(GRANULE)` below `base` so they cannot overlap it.
     for k in 0..(1usize << 14) {
         for hint in [
-            base.checked_sub((k + 1) * GRANULE),
+            base.checked_sub(bytes.next_multiple_of(GRANULE) + k * GRANULE),
             Some(above + k * GRANULE),
         ] {
             let Some(hint) = hint else { continue };

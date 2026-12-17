@@ -1346,24 +1346,21 @@ impl Decoder {
                 }
             }
             // Quantisation step (16-bit samples: 90 * 16 >> 4).
+            // Adapted from skuza-oss/vodka (#1020): fix 5-bit extension off-by-one and stale accumulation.
             let mut quant_step = 90;
-            let mut step = b.signed(6);
+            let step = b.signed(6);
             quant_step += step;
             if step == -32 || step == 31 {
                 let negative = step == -32;
                 let mut quant = 0;
-                while b.pos + 5 < b.end {
-                    step = b.read(5) as i32;
-                    if step != 31 {
+                while b.consumed() + 5 <= b.end {
+                    let ext = b.read(5) as i32;
+                    quant += ext;
+                    if ext != 31 {
                         break;
                     }
-                    quant += 31;
                 }
-                quant_step += if negative {
-                    -(quant + step)
-                } else {
-                    quant + step
-                };
+                quant_step += if negative { -quant } else { quant };
             }
             if self.channels_for_cur_subframe == 1 {
                 self.ch[self.channel_indexes[0]].quant_step = quant_step;
