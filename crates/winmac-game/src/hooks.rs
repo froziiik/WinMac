@@ -189,6 +189,9 @@ pub struct Hooks {
     pub settings: Option<SettingsManager>,
     /// Bounded append guard for the 47,500-entry instance array (`WINMAC_INSTANCE_LIST_GUARD=1`).
     pub instance_list: Option<InstanceList>,
+    /// Offset in the image of the texture streaming motion state (`+0x10` camera speed `f32`,
+    /// `+0x30` speed threshold `f32`, used by `WINMAC_NO_SPEED_DROP=1`).
+    pub motion_state: Option<usize>,
 }
 
 /// The title's density getters. Each returns a `f32` multiplier in `xmm0`; a detour runs the
@@ -436,6 +439,7 @@ const HOOKS: Hooks = Hooks {
         first: 0x940_BFF0,
         end_at: 0x957_F170,
     }),
+    motion_state: Some(0x98D_7800),
 };
 
 /// Size of the `frame_settings_mgr_apply` settings structure (`0x6F8` bytes).
