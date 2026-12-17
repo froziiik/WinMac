@@ -48,6 +48,10 @@ const EXEMPT_DIRS: &[(&str, &str)] = &[
         "third-party/libdeflate-1.27/",
         "vendored libdeflate 1.27 C decompression sources (MIT)",
     ),
+    (
+        "third-party/opus-1.5.2/",
+        "vendored libopus 1.5.2 C decoder sources (Xiph.Org, BSD-3-Clause)",
+    ),
 ];
 
 /// Whether a path is exempt from the static checks.
