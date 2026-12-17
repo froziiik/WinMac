@@ -4656,6 +4656,7 @@ enum {
     K_RESOLVE = 43,  // ResolveSubresource: multisample texture, slice, level, single-sample texture, slice, level
     K_CLEAR_RECT = 44, // target, first slice, level, slices, type (0 float, 1 unsigned, 2 signed), x|y, w|h, v0|v1, v2|v3
     K_DETILE_BC = 45, // src_buf, src_off, dst_buf, dst_off, 12 packed u64 words (24 u32 DetileParams)
+    K_VISIBILITY = 46, // mode (0 disabled, 1 boolean, 2 counting), visibility buffer handle (0 if disabled), byte offset
  // slot, src_buf, src_off, stride, max_rects, elems_len, elems...
 };
 
@@ -6437,13 +6438,13 @@ static NTSTATUS submit(void *p)
             dd.depthWriteEnabled = NO;
             default_depth = [device newDepthStencilStateWithDescriptor:dd];
         }
-        u64 pass_w = 0, pass_h = 0;
+        u64 pass_w = 0, pass_h = 0, pass_vis_buf = 0;
 #define RESET_COMPUTE_CACHE() do { previous_indirect_buffer = 0; cur_cpipe = 0; cur_ch0 = 0; cur_ch1 = 0; cur_ctlab = 0; } while (0)
 #define RESET_RENDER_CACHE() do { if (reuse_args) { has_info = object_scratch = false; memset(vertex_slots, 0, sizeof vertex_slots); } \
     cur_rpipe = 0; cur_rdstate = ~0ull; memset(cur_rh, 0, sizeof(cur_rh)); memset(cur_rtlab, 0, sizeof(cur_rtlab)); cur_has_raster = 0; cur_has_blend = 0; cur_has_sref = 0; } while (0)
 #define END_COMPUTE if (compute) { if (compute_need_barrier && profile_cpu) atomic_fetch_add(&bar_skipped, 1); [compute updateFence:fence]; [compute endEncoding]; compute = nil; rt_run.buffer = 0; enc_is_decode = 0; compute_dirty = 0; compute_need_barrier = 0; compute_conc = 0; compute_wrote_since_enc = 0; ind_c_saw_barrier = 0; RESET_COMPUTE_CACHE(); }
 #define END_BLIT if (blit) { [blit updateFence:fence]; [blit endEncoding]; blit = nil; }
-#define END_RENDER if (render) { [render updateFence:fence afterStages:ALL_RENDER]; [render endEncoding]; render = nil; render_dirty = 0; render_need_barrier = 0; rect_expanded_next = 0; pass_w = 0; pass_h = 0; RESET_RENDER_CACHE(); }
+#define END_RENDER if (render) { [render updateFence:fence afterStages:ALL_RENDER]; [render endEncoding]; render = nil; render_dirty = 0; render_need_barrier = 0; rect_expanded_next = 0; pass_w = 0; pass_h = 0; pass_vis_buf = 0; RESET_RENDER_CACHE(); }
 #define FLUSH_COMPUTE_BARRIER() do { if (compute_need_barrier) { [compute memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures]; if (profile_cpu) atomic_fetch_add(&bar_sent, 1); compute_need_barrier = 0; compute_dirty = 0; } } while (0)
 #define FLUSH_RENDER_BARRIER() do { if (render_need_barrier) { [render memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures afterStages:ALL_RENDER beforeStages:ALL_RENDER]; render_need_barrier = 0; render_dirty = 0; } } while (0)
 #define COMPUTE if (compute && compute_conc != want_conc) { END_COMPUTE } \
@@ -7694,6 +7695,17 @@ static NTSTATUS submit(void *p)
                 } else {
                     gt_cur = NULL;
                 }
+                pass_vis_buf = 0;
+                for (u64 i = at + len; i < a->words;) {
+                    u64 h = w[i], l = (h >> 16) & 0xffff, k = h & 0xffff;
+                    if (l == 0 || k == K_END_PASS || k == K_PASS) break;
+                    if (k == K_VISIBILITY && l == 4 && w[i + 1] != 0 && w[i + 2] != 0) {
+                        pass_vis_buf = w[i + 2];
+                        pass.visibilityResultBuffer = OBJ(pass_vis_buf);
+                        break;
+                    }
+                    i += l;
+                }
                 render = [commands renderCommandEncoderWithDescriptor:pass];
                 ENC_LABEL(render, 'R')
                 if (!render) { ok = 0; break; }
@@ -7706,6 +7718,19 @@ static NTSTATUS submit(void *p)
             case K_END_PASS:
                 if (cur_begin) { prev_begin = cur_begin; adj = 1; }
                 END_RENDER
+                break;
+            case K_VISIBILITY:
+                if (len != 4 || !render) { ok = 0; break; }
+                if (pass_vis_buf) {
+                    if (o[0] == 0) {
+                        [render setVisibilityResultMode:MTLVisibilityResultModeDisabled offset:0];
+                    } else if (o[1] == pass_vis_buf) {
+                        MTLVisibilityResultMode vm = (o[0] == 1)
+                            ? MTLVisibilityResultModeBoolean
+                            : MTLVisibilityResultModeCounting;
+                        [render setVisibilityResultMode:vm offset:o[2]];
+                    }
+                }
                 break;
             case K_RENDER_PIPELINE:
                 if (len != 3 || !render) { ok = 0; break; }
