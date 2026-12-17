@@ -149,6 +149,7 @@ mod metal {
 pub mod mips;
 // mac: the settings menu's panel and what it changes while the title runs; plain std, so their tests run everywhere.
 pub mod live;
+pub mod advisor;
 pub mod overlay;
 
 /// mac, diagnostics (`WINMAC_METAL_HITCH_STACKS`): has `dump` called while
@@ -214,9 +215,9 @@ pub fn shader_warmup_key() -> &'static [u8; 32] {
 #[cfg(any(windows, test))]
 mod shader_replace;
 /// Screen effects left out at the switches' request (VODKA's screen-effect rows).
-#[cfg(any(windows, test))]
 #[cfg_attr(not(windows), allow(dead_code))]
-mod postfx;
+pub mod postfx;
+pub mod photo;
 #[cfg(windows)]
 mod shadow;
 #[cfg(any(windows, test))]

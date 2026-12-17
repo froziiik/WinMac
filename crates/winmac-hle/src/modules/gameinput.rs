@@ -34,6 +34,8 @@ mod mac;
 mod dualsense;
 #[path = "gameinput_prompts.rs"]
 pub mod prompts;
+#[path = "gameinput_sticks.rs"]
+pub(crate) mod sticks;
 
 #[cfg(windows)]
 pub fn stop_dualsense() {
@@ -825,6 +827,8 @@ struct State {
     last_steer_us: u64,
     /// The PC layout's bindings and state.
     play: play::Play,
+    /// Debounced `controls.ini` hot-reload watcher.
+    controls_watcher: bind::Watcher,
 }
 
 pub struct Hub {
@@ -876,6 +880,7 @@ impl Hub {
                 steer_x: 0.0,
                 last_steer_us: 0,
                 play: play::Play::default(),
+                controls_watcher: bind::Watcher::default(),
             }),
             returned: Condvar::new(),
         }));
@@ -936,9 +941,36 @@ impl Hub {
         };
         // While the panel takes the input the title gets pads at rest and no keys.
         let taken = panel(menu_actions(&pads, &keys));
+        if !taken {
+            // F11 (VK_F11 = 0x7A) toggles the Metal Performance Advisor panel.
+            static F11_HELD: AtomicBool = AtomicBool::new(false);
+            let f11 = keys.iter().any(|k| k.virtual_key == 0x7A);
+            if f11 && !F11_HELD.swap(true, Ordering::AcqRel) {
+                winmac_gpu::advisor::toggle();
+            } else if !f11 {
+                F11_HELD.store(false, Ordering::Release);
+            }
+            if f11 {
+                keys.retain(|k| k.virtual_key != 0x7A);
+            }
+            // F7 (VK_F7 = 0x76) toggles first-person camera view on press.
+            static F7_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            let f7 = keys.iter().any(|k| k.virtual_key == 0x76);
+            if f7 && !F7_HELD.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                crate::settings::toggle_first_person();
+            } else if !f7 {
+                F7_HELD.store(false, std::sync::atomic::Ordering::Release);
+            }
+            if f7 {
+                keys.retain(|k| k.virtual_key != 0x76);
+            }
+        }
         #[cfg(windows)]
-        if dualsense::enabled() {
-            winmac_gpu::dualsense::menu_active(taken);
+        {
+            if dualsense::enabled() {
+                winmac_gpu::dualsense::menu_active(taken);
+            }
+            winmac_loader::ps5_rumble::set_active(connection != 0);
         }
         let events = {
             let mut state = self.state();
@@ -961,6 +993,12 @@ impl Hub {
             }
             state.menu_release.filter(taken, connection, &mut pads, &mut keys, &mut mouse);
             if !taken {
+                if let Some(reloaded) = state.controls_watcher.poll() {
+                    state.play.bindings = reloaded;
+                }
+                for pad in pads.iter_mut().flatten() {
+                    *pad = sticks::shape_pad(*pad, || true);
+                }
                 state.prompts.poll(pads, &keys, mouse, connection, &script_keys);
             }
             state.poll(&self.devices, self.one_pad, pads, keys, &script_keys, mouse, scripted)

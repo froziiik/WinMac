@@ -443,21 +443,67 @@ pub fn run(
             Err(why) => println!("time step      not applied: {why}"),
         }
     }
-    // The title's output size, one of its display modes (winmac_loader::resolution); off unless asked
-    // for.
-    if let Ok(asked) = std::env::var(winmac_loader::resolution::SWITCH) {
-        let series_s = matches!(console, Console::SeriesS);
-        match crate::tables::resolution(None) {
-            Ok((table, origin)) => match winmac_loader::resolution::wanted(&asked, &table, series_s)
-                .and_then(|(w, h)| winmac_loader::resolution::patch(image.base() as u64, w, h, &table).map(|()| (w, h)))
-            {
-                Ok((w, h)) => println!(
+    // The title's output size: standard 16:9 display modes use winmac_loader::resolution
+    // (unless WINMAC_ULTRAWIDE is set); arbitrary 16:10 / ultrawide / non-standard sizes
+    // (or WINMAC_ULTRAWIDE=1) use winmac_ultrawide instead so their code caves at 0x05F4_0966
+    // never collide.
+    let ultrawide_env = std::env::var("WINMAC_ULTRAWIDE")
+        .is_ok_and(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "" | "0" | "off" | "false" | "no"));
+    let output_env = std::env::var(winmac_loader::resolution::SWITCH).ok();
+    let series_s = matches!(console, Console::SeriesS);
+    if let Some(asked) = output_env {
+        let standard = if ultrawide_env {
+            None
+        } else {
+            crate::tables::resolution(None).ok().and_then(|(table, origin)| {
+                winmac_loader::resolution::wanted(&asked, &table, series_s).ok().map(|size| (table, origin, size))
+            })
+        };
+        if let Some((table, origin, (w, h))) = standard {
+            match winmac_loader::resolution::patch(image.base() as u64, w, h, &table) {
+                Ok(()) => println!(
                     "resolution     on: the title's output is {w}x{h} ({}, {origin})",
                     winmac_loader::resolution::SWITCH
                 ),
                 Err(why) => println!("resolution     not applied: {why} ({origin})"),
-            },
-            Err(why) => println!("resolution     not applied: {why}"),
+            }
+        } else if let Some((w, h)) = winmac_ultrawide::parse_res(&asked) {
+            match winmac_ultrawide::apply_to_image(
+                image.base() as usize,
+                cfg.data_dir.clone(),
+                Some(title_dir.to_path_buf()),
+                Some((w, h)),
+            ) {
+                Ok(applied) => println!(
+                    "resolution     on: the title's output is {w}x{h} via ultrawide/16:10 ({} patches, {})",
+                    applied.patch_count,
+                    winmac_loader::resolution::SWITCH
+                ),
+                Err(why) => println!("resolution     not applied: {why}"),
+            }
+        } else {
+            match crate::tables::resolution(None) {
+                Ok((table, origin)) => match winmac_loader::resolution::wanted(&asked, &table, series_s) {
+                    Ok(_) => unreachable!(),
+                    Err(why) => println!("resolution     not applied: {why} ({origin})"),
+                },
+                Err(why) => println!("resolution     not applied: {why}"),
+            }
+        }
+    } else if ultrawide_env {
+        match winmac_ultrawide::apply_to_image(
+            image.base() as usize,
+            cfg.data_dir.clone(),
+            Some(title_dir.to_path_buf()),
+            None,
+        ) {
+            Ok(applied) => println!(
+                "ultrawide      on: {:?} ({} patches, {})",
+                applied.res,
+                applied.patch_count,
+                applied.ini.display()
+            ),
+            Err(why) => println!("ultrawide      not applied: {why}"),
         }
     }
     let resolver = HleResolver::new(if strict {
@@ -632,9 +678,18 @@ pub fn run(
         return Ok(0);
     }
     // The supported build's range allocator and rain height range races
-    // (`WINMAC_RANGE_FIX`, `WINMAC_RAIN_RANGE_FIX`).
+    // (`WINMAC_RANGE_FIX`, `WINMAC_RAIN_RANGE_FIX`), plus opt-in dynamic
+    // weather progression (`WINMAC_WEATHER_FIX=1`) and free-roam rain
+    // (`WINMAC_RAIN_FIX=1`).
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { crate::title_fixes::install(build_hash.as_str(), image.base()) };
+    crate::weather::install(build_hash.as_str(), image.base());
+    crate::rain::install(
+        build_hash.as_str(),
+        image.base(),
+        image.info().size_of_image as usize,
+        crate::weather::installed(),
+    );
     // mac (`WINMAC_METAL_RT=1`): the title's calls into its ray-tracing structure
     // builder are observed.
     if winmac_hle::bvh::wanted() {
@@ -649,6 +704,32 @@ pub fn run(
     // `WINMAC_CROWD_DENSITY`, `WINMAC_TRAFFIC_DENSITY`, `WINMAC_DRAW_SCALE`: nothing is placed with none set.
     crate::hooks::population(image.base());
     crate::hooks::draw_scale(image.base());
+    // PS5 single-strength rumble split curve (stands by until a PlayStation pad is active).
+    // SAFETY: mapped title image, no title thread runs yet.
+    unsafe {
+        winmac_loader::ps5_rumble::install(
+            image.base(),
+            image.info().size_of_image as usize,
+            false,
+        );
+    }
+    crate::hooks::first_person(build_hash.as_str(), image.base());
+    crate::hooks::aim_vignette(image.base());
+    crate::hooks::title_settings(image.base());
+    crate::gi_ultra::install(build_hash.as_str(), image.base(), image.info().size_of_image as usize);
+    crate::hooks::install_instance_list_guard(
+        build_hash.as_str(),
+        image.base(),
+        image.info().size_of_image as usize,
+    );
+    if std::env::var("WINMAC_PARACHUTE_GUARD").as_deref() == Ok("1") {
+        if winmac_loader::enable_parachute_guard(build_hash.as_str(), image.base()) {
+            println!("parachute guard on (WINMAC_PARACHUTE_GUARD=1)");
+        } else {
+            println!("parachute guard not applied (unexpected build or bytes)");
+        }
+    }
+    crate::mods::load_mods();
     crate::hooks::graphics_tuning(image.base());
     winmac_loader::report_crashes();
     winmac_loader::log_crashes_to(temp.with_file_name("crashes.log"));
