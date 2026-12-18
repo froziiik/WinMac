@@ -469,6 +469,20 @@ pub(crate) fn translation_build(options: winmac_shader::emit::Options) -> &'stat
     } else {
         key
     };
+    // And a program's walks as host ray queries (`WINMAC_RAY_QUERIES=1`);
+    // off, nothing.
+    let key = if options.ray_queries {
+        let mut h = blake3::Hasher::new();
+        h.update(&key);
+        h.update(b"ray queries 1");
+        // (Without the positions' pool a program that reads its hits' vertices keeps its walks.)
+        if !positions_pool() {
+            h.update(b"no positions");
+        }
+        *h.finalize().as_bytes()
+    } else {
+        key
+    };
     // And the BVH node test by node kind (`WINMAC_BVH_BRANCH=1|2`); off,
     // nothing.
     let key = if options.bvh_branch != 0 {
@@ -772,6 +786,7 @@ pub(crate) fn runtime_options() -> winmac_shader::emit::Options {
         typed_gap: crate::mac_switches::typed_gap(),
         quad_swap: crate::mac_switches::quad_swap(),
         bvh_miss: crate::mac_switches::bvh_miss(),
+        ray_queries: crate::mac_switches::ray_queries(),
         bvh_branch: crate::mac_switches::bvh_branch(),
         lds_rounds: crate::mac_switches::lds_rounds(),
         descriptor_as_data: descriptor_as_data(),
@@ -822,6 +837,15 @@ fn conservative_hiz(container: &[u8]) -> bool {
         && blake3::hash(container).to_hex().starts_with(BUILD)
 }
 
+/// Whether the positions' pool is on (`WINMAC_METAL_RT_POSITIONS_MB`, `crate::metal::rt`): a translation that
+/// reads its hits' vertices from it is used only then.
+fn positions_pool() -> bool {
+    #[cfg(windows)]
+    return crate::metal::rt::positions_on();
+    #[cfg(not(windows))]
+    false
+}
+
 /// The translation of a console shader container, from the cache when
 /// there is one, and whether it came from there.
 pub fn host_shader(container: &[u8]) -> (Result<HostShader, String>, bool) {
@@ -837,6 +861,9 @@ pub(crate) fn host_shader_with(
     let mut options = options;
     // One program at a time, if the switch lists hashes (mac).
     options.uav_size_level0 = crate::mac_switches::uav_size_level0_for(container);
+    // A program's walks as host ray queries (mac): not a replaced program's, and one program at
+    // a time if the switch lists hashes.
+    options.ray_queries = crate::mac_switches::ray_queries_for(container);
     // The order switches, per program when they list hashes (mac).
     options.lds_order = crate::mac_switches::lds_order_for(container);
     options.halves_order = crate::mac_switches::halves_order_for(container);
@@ -858,8 +885,34 @@ pub(crate) fn host_shader_with(
     // they change is translated without them, under a key of its own (below).
     let strips = crate::postfx::strips(container);
     let translate = |c: &[u8]| {
-        winmac_shader::emit::with_postfx_strips(strips, || winmac_shader::emit::translate_with(c, options))
-            .map_err(|e| e.to_string())
+        let made = winmac_shader::emit::with_postfx_strips(strips, || winmac_shader::emit::translate_with(c, options));
+        // A translation that reads its hits' vertices reads them from the positions' pool
+        // (`winmac_shader::emit::queries::SLOT_POOL`, bound as for a replacement that declares
+        // `positions`): with no pool the program's walks stay as they are.
+        let reads_pool = |h: &HostShader| h.root_uavs.contains(&winmac_shader::emit::queries::SLOT_POOL);
+        let made = match made {
+            Ok(h) if options.ray_queries && reads_pool(&h) && !positions_pool() => {
+                let hash = blake3::hash(c).to_hex()[..16].to_owned();
+                tracing::info!(hash = %hash, "ray queries: not used for this program: it reads its hits' vertices and there is no positions' pool (WINMAC_METAL_RT_POSITIONS_MB)");
+                let _ = winmac_shader::emit::queries::last_why();
+                let plain = winmac_shader::emit::Options { ray_queries: false, ..options };
+                winmac_shader::emit::with_postfx_strips(strips, || winmac_shader::emit::translate_with(c, plain))
+            }
+            made => made,
+        };
+        // `WINMAC_RAY_QUERIES=1`: which programs trace by their own translation, and why another does not.
+        if options.ray_queries {
+            let hash = blake3::hash(c).to_hex()[..16].to_owned();
+            let slots = winmac_shader::emit::queries::SLOT_STRUCTURE..winmac_shader::emit::queries::SLOT_STRUCTURE + winmac_shader::emit::queries::STRUCTURES;
+            match (&made, winmac_shader::emit::queries::last_why()) {
+                (Ok(h), _) if h.root_srvs.iter().any(|s| slots.contains(s)) => {
+                    tracing::info!(hash = %hash, "ray queries: the program's walks are translated as host ray queries")
+                }
+                (_, Some(why)) => tracing::info!(hash = %hash, why = %why, "ray queries: not used for this program"),
+                _ => {}
+            }
+        }
+        made.map_err(|e| e.to_string())
     };
     // Diagnostic (`WINMAC_HALVES_REPORT=<16-digit hashes>`, comma list, or `all`): these
     // programs are translated again, past the cache, and the log says how their wave64 halves

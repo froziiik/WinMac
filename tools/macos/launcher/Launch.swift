@@ -71,7 +71,7 @@ let world = [
     Option("TRAFFIC_DENSITY", "Traffic", percentages(0)),
     Option("DRAW_SCALE", "Draw distance", percentages(20))
 ]
-// VODKA's screen-effect rows (crates/winmac-shader/src/emit/postfx.rs): each effect stays unless set to Off.
+// The screen-effect rows (crates/winmac-shader/src/emit/postfx.rs): each effect stays unless set to Off.
 // Only the programs that make an effect are translated again, on the next start after a change.
 let screenEffects = [
     Option("DEPTH_OF_FIELD", "Depth of field", "1:On|0:Off",
@@ -105,7 +105,7 @@ let memoryOptions = [
     Option("METAL_NO_CACHE", "Bypass shader cache"),
     Option("DIAGNOSTICS", "Build with diagnostics")
 ]
-let compute = [Option("COMPUTE_PACK", "Bundled compute helpers"), Option("BVH_BRANCH", "Traversal mode", "2:Previous|3:Standard|4:Experimental")]
+let compute = [Option("COMPUTE_PACK", "Compute helpers of your shader folder"), Option("BVH_BRANCH", "Traversal mode", "2:Previous|3:Standard|4:Experimental")]
 let hybrid = [Option("RAYS_PLUS", "Load all replacements")]
 private let commonOptions = quick + display + world + screenEffects + inputOptions + memoryOptions
 let allOptions = commonOptions + compute + hybrid
@@ -439,7 +439,7 @@ struct Settings: Codable {
         case "0": "Usually fastest overall. Even fill lighting without ray tracing."
         case "1": "Usually the fastest ray tracing on supported Macs. Uses Metal ray queries."
         case "compute": "Slower ray tracing without hardware ray queries. Try 1280 × 720 for better performance."
-        case "hybrid": "Experimental. Combines hardware and compute rays and runs both builders."
+        case "hybrid": "Experimental. Needs your own shader folder (custom variable WINMAC_SHADERS_DIR); without one it runs as Hardware rays."
         default: "Normally uses fill lighting. Choose No rays for speed or Hardware rays for fast ray tracing."
         }
     }
@@ -503,6 +503,13 @@ struct Settings: Codable {
         if hardwareRays {
             result["RAYS_PLUS"] = "1"
             for key in ignoredOverrides { result.removeValue(forKey: key) }
+        }
+        // Hybrid needs a shader folder of the player's own. Without one the game would not start, so a saved
+        // Hybrid choice runs as hardware rays.
+        if values["RAYS"] == "hybrid", (result["WINMAC_SHADERS_DIR"] ?? "").isEmpty,
+           (result["WINMAC_SHADER_REPLACE_DIR"] ?? "").isEmpty {
+            result["RAYS"] = "1"
+            result.removeValue(forKey: "RAYS_PLUS")
         }
         return result
     }

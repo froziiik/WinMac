@@ -90,16 +90,11 @@ struct Launcher: View {
                     Text("Support").bold()
                 }.padding(.horizontal, 12).padding(.bottom, 4)
                 VStack(spacing: 6) {
-                    Link(destination: URL(string: "https://ko-fi.com/sahib453")!) {
-                        Label("Ko-fi", systemImage: "cup.and.saucer.fill").font(.headline).foregroundStyle(.white)
+                    Link(destination: URL(string: "https://github.com/sponsors/sahib453")!) {
+                        Label("GitHub Sponsors", systemImage: "heart.fill").font(.headline).foregroundStyle(.white)
                             .frame(maxWidth: .infinity).frame(height: 44)
                             .background(.red, in: RoundedRectangle(cornerRadius: 10))
-                    }.buttonStyle(.plain).help("Support WinMac on Ko-fi")
-                    Link(destination: URL(string: "https://github.com/sponsors/sahib453")!) {
-                        Label("GitHub Sponsors", systemImage: "heart").font(.callout)
-                            .frame(maxWidth: .infinity).frame(height: 32)
-                            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-                    }.buttonStyle(.plain).foregroundStyle(.white.opacity(0.85)).help("Sponsor the project on GitHub")
+                    }.buttonStyle(.plain).help("Sponsor the project on GitHub")
                 }.padding(.leading, 12)
                 Divider().padding(.vertical, 12)
                 HStack {
@@ -267,7 +262,7 @@ struct Launcher: View {
             switch s.settings.values["RAYS"] {
             case "compute": options(compute)
             case "1":
-                Label("Replacement shaders on · 64 tracing shaders and 8 helpers", systemImage: "checkmark.circle.fill")
+                Label("The game's own ray programs, translated to Metal ray queries", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(mint)
                 if s.settings.ignoredOverrides.contains(where: { s.settings.extra[$0] != nil }) {
                     Text("Hardware rays ignores conflicting Advanced overrides for tracing and replacement shaders.").foregroundStyle(.secondary)

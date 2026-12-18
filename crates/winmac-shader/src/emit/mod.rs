@@ -358,6 +358,7 @@ pub mod validator;
 mod valu_tests;
 #[cfg(all(test, windows))]
 mod waterfall_tests;
+pub mod queries;
 mod walk;
 #[cfg(test)]
 mod walk_tests;
@@ -885,6 +886,11 @@ pub struct Options {
     /// `WINMAC_BVH_MISS`). For hosts where the title's
     /// structures are never built. The shader cache keys on it. Mac.
     pub bvh_miss: bool,
+    /// A compute program's walks of a ray-tracing structure as host ray
+    /// queries, where every walk of the program is one the translator
+    /// explains in full ([`queries`]; `WINMAC_RAY_QUERIES`). Off by
+    /// default. The shader cache keys on it. Mac.
+    pub ray_queries: bool,
     /// The BVH node test by node kind (`lower::bvh`, `Mac::bvh_branch`,
     /// `WINMAC_BVH_BRANCH`): 0 as before, 1 a branch per kind, 2 that
     /// and the box bounds decoded per layout. Mode 3 also simplifies
@@ -1220,8 +1226,8 @@ fn prepare_for(container: &[u8], thread_counts: bool) -> Result<Prepared<'_>, Sh
             what: "a container without a vertex, pixel, compute or mesh program",
         })?;
     // The screen effects [`with_postfx_strips`] leaves out, in the console code before
-    // anything reads it: every form and retry starts from this program (as VODKA's
-    // `translate_for_host`). Nothing changes unless a strip is asked.
+    // anything reads it: every form and retry starts from this program.
+    // Nothing changes unless a strip is asked.
     postfx::apply(&mut native);
     // Structurisation first: tracing per-lane descriptors needs it (its
     // failure is reported after the earlier stages').
@@ -1541,6 +1547,13 @@ fn emit_pruned(
     let _clean = shader::CleanScope::new(options.shader_clean);
     // Mac (`Options::halves_walk`): the program with its hand-overs opened
     // to every lane, where that makes it exact.
+    // Mac (`Options::ray_queries`): the program with its walks of a
+    // ray-tracing structure as host ray queries.
+    if keep.is_none()
+        && let Some(traced) = queries::form(input, options)
+    {
+        return Ok(traced);
+    }
     if keep.is_none() {
         HALVES_WHY.with(|r| r.borrow_mut().clear());
         if let Some(exact) = walk::exact(input, options) {
