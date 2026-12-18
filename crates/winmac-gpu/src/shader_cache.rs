@@ -653,6 +653,53 @@ pub(crate) fn translation_build(options: winmac_shader::emit::Options) -> &'stat
     } else {
         key
     };
+    // Opt-in lighting gates (`WINMAC_LIGHTING_GATES=1`) and opt-out own-bits
+    // barrier elimination (`WINMAC_OWN_BITS=0`) change translated DXIL, so
+    // non-default settings get their own cache keys.
+    let key = if matches!(
+        std::env::var("WINMAC_LIGHTING_GATES").ok().as_deref().map(str::trim),
+        Some("1" | "on" | "ON" | "true" | "TRUE" | "yes" | "YES")
+    ) {
+        let mut h = blake3::Hasher::new();
+        h.update(&key);
+        h.update(b"lighting gates v2");
+        for name in [
+            "WINMAC_WAVE_FAST_SKIP",
+            "WINMAC_LOOP_LIGHTING_GATES",
+            "WINMAC_PIXEL_WAVE_SKIP",
+        ] {
+            if let Ok(v) = std::env::var(name) {
+                h.update(name.as_bytes());
+                h.update(b"=");
+                h.update(v.trim().as_bytes());
+            }
+        }
+        *h.finalize().as_bytes()
+    } else {
+        key
+    };
+    let key = if matches!(
+        std::env::var("WINMAC_OWN_BITS").ok().as_deref().map(str::trim),
+        Some("0" | "off" | "OFF" | "false" | "FALSE" | "no" | "NO")
+    ) {
+        let mut h = blake3::Hasher::new();
+        h.update(&key);
+        h.update(b"no own bits");
+        *h.finalize().as_bytes()
+    } else {
+        key
+    };
+    let key = if matches!(
+        std::env::var("WINMAC_MESH_EXACT").ok().as_deref().map(str::trim),
+        Some("0" | "off" | "OFF" | "false" | "FALSE" | "no" | "NO")
+    ) {
+        let mut h = blake3::Hasher::new();
+        h.update(&key);
+        h.update(b"no mesh exact");
+        *h.finalize().as_bytes()
+    } else {
+        key
+    };
     if key == *build {
         return build;
     }

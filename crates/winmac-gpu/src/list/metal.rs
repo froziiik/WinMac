@@ -130,11 +130,11 @@ impl Drop for VisArena {
 }
 
 /// Whether native Metal occlusion queries (`MTLVisibilityResultMode`) are enabled.
-/// Enabled by default; set `WINMAC_METAL_OCCLUSION_QUERIES=0` to fall back to the
-/// static `1 << 20` placeholder.
+/// Opt-in (`WINMAC_METAL_OCCLUSION_QUERIES=1`); off by default so Apple Silicon
+/// render passes avoid visibility-buffer overhead and slab-switch culling flicker.
 fn metal_occlusion_queries() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("WINMAC_METAL_OCCLUSION_QUERIES").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| crate::switch::on("WINMAC_METAL_OCCLUSION_QUERIES"))
 }
 
 /// CPU-to-GPU staging copy for a `CopyTextureRegion` whose source title buffer

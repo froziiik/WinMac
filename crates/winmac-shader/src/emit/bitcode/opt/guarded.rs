@@ -1,17 +1,18 @@
 //! Recover structured fast-skip branches around expensive private lighting,
 //! shadow, and material dependency cones feeding one or more `Select` ops.
 //!
-//! Supports:
+//! Opt-in via `WINMAC_LIGHTING_GATES=1` (off by default). Supports:
 //! - Statically wave-uniform predicates (`CondBr(cond, ...)`), merging via
 //!   direct `Phi([(taken, arm), (bypass, pre)])`.
 //! - Spatially coherent per-lane predicates (`WINMAC_WAVE_FAST_SKIP`, default
-//!   on for compute; `WINMAC_PIXEL_WAVE_SKIP=1` opt-in for pixel stages): emits
-//!   `dx.op.waveAnyTrue(113, pred)` so an entire Wave32 skips heavy texture,
-//!   buffer, and ALU evaluation when no active lane needs it, while preserving
-//!   exact per-lane `Select(cond, t, f)` inside `arm` when mixed lanes are
-//!   active.
-//! - Natural-loop interior blocks (`WINMAC_LOOP_LIGHTING_GATES`, default on),
-//!   preserving loop headers, backedges, and self-loop PHIs cleanly.
+//!   on when `WINMAC_LIGHTING_GATES=1` for compute; `WINMAC_PIXEL_WAVE_SKIP=1`
+//!   opt-in for pixel stages): emits `dx.op.waveActiveBallot(116, pred) != 0`
+//!   so an entire Wave32 skips heavy texture, buffer, and ALU evaluation when
+//!   no active lane needs it, while preserving exact per-lane `Select(cond, t, f)`
+//!   inside `arm` when mixed lanes are active.
+//! - Natural-loop interior blocks (`WINMAC_LOOP_LIGHTING_GATES`, default on
+//!   when `WINMAC_LIGHTING_GATES=1`), preserving loop headers, backedges, and
+//!   self-loop PHIs cleanly.
 //!
 //! Safety invariants:
 //! - Only pure ALU/math intrinsics and explicit-LOD read-only resource loads
@@ -22,7 +23,7 @@
 
 use std::collections::HashMap;
 
-use super::super::{Attr, Bin, Inst, Module, Op, Term, TypeDef, V, for_each_operand, successors};
+use super::super::{Attr, Bin, Inst, Module, Op, Term, TypeDef, V, for_each_operand, pred, successors};
 use super::Effect;
 
 /// Weighted cost thresholds for hoisting a private dependency cone into a branch.
@@ -69,25 +70,9 @@ fn env_on_default_false(name: &str) -> bool {
 
 pub(crate) fn lighting_gates_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        // Explicit `WINMAC_LIGHTING_GATES=0` disables all gating; default on
-        // when `WINMAC_LIGHTING_GATES` is unset or enabled.
-        match std::env::var("WINMAC_LIGHTING_GATES")
-            .ok()
-            .as_deref()
-            .map(str::trim)
-        {
-            Some(v)
-                if v == "0"
-                    || v.eq_ignore_ascii_case("off")
-                    || v.eq_ignore_ascii_case("false") =>
-            {
-                false
-            }
-            Some(_) => true,
-            None => wave_fast_skip_enabled(),
-        }
-    })
+    // Opt-in (`WINMAC_LIGHTING_GATES=1`): off by default because dynamic wave
+    // skipping on Apple GPUs caused full-screen overexposure on some titles.
+    *ON.get_or_init(|| env_on_default_false("WINMAC_LIGHTING_GATES"))
 }
 
 pub(crate) fn wave_fast_skip_enabled() -> bool {
@@ -307,7 +292,6 @@ impl Module {
                     Op::Call(f, args) => {
                         let name = self.funcs[*f as usize].name.as_str();
                         if name.starts_with("dx.op.waveReadLaneFirst.")
-                            || name.starts_with("dx.op.waveReadLaneAt.")
                             || name.starts_with("dx.op.waveActiveAllEqual.")
                             || name == "dx.op.waveAnyTrue"
                             || name == "dx.op.waveAllTrue"
@@ -315,6 +299,9 @@ impl Module {
                             || name == "dx.op.groupId.i32"
                         {
                             true
+                        } else if name.starts_with("dx.op.waveReadLaneAt.") {
+                            // `waveReadLaneAt(op, val, lane)` is uniform only when `lane` is uniform.
+                            args.get(2).is_some_and(|&lane| is_u(&uniform, lane))
                         } else if name.starts_with("dx.op.cbufferLoadLegacy.")
                             || name.starts_with("dx.op.cbufferLoad.")
                             || name == "dx.op.createHandleFromBinding"
@@ -549,21 +536,32 @@ impl Module {
                 self.blocks[b].body.push(not_id);
                 V::Inst(not_id)
             };
-            let sig = self.func_ty(i1_ty, vec![i32_ty, i1_ty]);
+            // Use `dx.op.waveActiveBallot` rather than `dx.op.waveAnyTrue`
+            // (matches `lower/atomics.rs`: Apple's Metal IR converter mishandles
+            // `waveAnyTrue` on M1/M2 GPUs).
+            let four = self.named_struct("dx.types.fouri32", vec![i32_ty; 4]);
+            let sig = self.func_ty(four, vec![i32_ty, i1_ty]);
             self.ptr(sig);
-            let V::Func(f_any) =
-                self.function("dx.op.waveAnyTrue", sig, Some(Attr::NoUnwind), false)
+            let V::Func(f_ballot) =
+                self.function("dx.op.waveActiveBallot", sig, Some(Attr::NoUnwind), false)
             else {
                 unreachable!()
             };
-            let op_any = self.i32(113);
-            let any_id = self.insts.len() as u32;
+            let op_ballot = self.i32(116);
+            let ballot_id = self.insts.len() as u32;
             self.insts.push(Inst {
-                ty: i1_ty,
-                op: Op::Call(f_any, vec![op_any, vote_pred]),
+                ty: four,
+                op: Op::Call(f_ballot, vec![op_ballot, vote_pred]),
             });
-            self.blocks[b].body.push(any_id);
-            self.blocks[b].term = Some(Term::CondBr(V::Inst(any_id), arm, join));
+            self.blocks[b].body.push(ballot_id);
+            let mut combined = self.extract(b, V::Inst(ballot_id), 0);
+            for lane_word in 1..4 {
+                let w = self.extract(b, V::Inst(ballot_id), lane_word);
+                combined = self.bin(b, Bin::Or, combined, w);
+            }
+            let zero_i32 = self.i32(0);
+            let any_v = self.cmp(b, pred::NE, combined, zero_i32);
+            self.blocks[b].term = Some(Term::CondBr(any_v, arm, join));
 
             for &id in &selects {
                 let ty = self.insts[id as usize].ty;
@@ -639,17 +637,17 @@ mod tests {
             before_blocks + 2,
             "expected arm + join blocks"
         );
-        let any_calls: usize = s.m.blocks[b]
+        let ballot_calls: usize = s.m.blocks[b]
             .body
             .iter()
             .filter(|&&id| {
                 matches!(
                     &s.m.insts[id as usize].op,
-                    Op::Call(f, _) if s.m.funcs[*f as usize].name == "dx.op.waveAnyTrue"
+                    Op::Call(f, _) if s.m.funcs[*f as usize].name == "dx.op.waveActiveBallot"
                 )
             })
             .count();
-        assert_eq!(any_calls, 1, "per-lane gate must emit dx.op.waveAnyTrue");
+        assert_eq!(ballot_calls, 1, "per-lane gate must emit dx.op.waveActiveBallot");
         let arm = before_blocks;
         let arm_selects = s.m.blocks[arm]
             .body
