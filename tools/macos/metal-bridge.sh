@@ -1750,7 +1750,7 @@ static NTSTATUS panel(void *p)
                 atomic_store_explicit(&fg_prev_ready, 0, memory_order_release);
                 fg_need_reset = 1;
                 fg_drop_projection();
-                if (!mfx_fg_enabled && fg_multiplier == 2) fg_project_release();
+                if (!mfx_fg_enabled && fg_multiplier == 2) { mtl4_fg_project_release(); fg_project_release(); }
                 fprintf(stderr, "winmac_metal: frame generation multiplier %dx (the settings)\n", fg_multiplier);
             }
             pthread_mutex_unlock(&submit_lock);
@@ -2499,7 +2499,10 @@ static NTSTATUS present(void *p)
         // waits for an update committed after it and the queue stalls.
         pthread_mutex_lock(&submit_lock);
         if (mtl4_cmd_active() && mtl4_fx_enabled()
-            && !replay_request(a->frame) && !frame_levels_on()) {
+            && !replay_request(a->frame) && !frame_levels_on()
+            // 3x/4x presents no drawable up front (the subframe loop takes them): Metal 4 would be given nil, so
+            // it goes the Metal 3 way until the subframe loop is ported.
+            && active_mult < 3) {
             if (present_mtl4_body(a, drawable, drawable_interp, target, fit, viewport,
                                   pipeline, start, before_fg, before_real, real_ns)) {
                 return 0;
