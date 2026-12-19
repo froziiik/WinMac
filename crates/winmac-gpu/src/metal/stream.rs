@@ -91,7 +91,7 @@ pub(crate) enum Kind {
     /// `ClearRenderTargetView` of a rectangle, drawn ([`Stream::clear_rect`]).
     ClearRect = 44,
     /// Native Metal compute-shader detiling of a 2D BC subresource (`WINMAC_GPU_DETILE=1`).
-    DetileBc = 45,
+    DetileBc = 46,
 }
 
 /// The pass of [`Stream::rt_decode`].

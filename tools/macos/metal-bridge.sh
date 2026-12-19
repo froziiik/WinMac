@@ -4314,7 +4314,7 @@ enum {
     K_DRAIN = 42,    // WINMAC_DRAIN_BEFORE: commit the command buffer here; 1: and wait until the GPU has run it
     K_RESOLVE = 43,  // ResolveSubresource: multisample texture, slice, level, single-sample texture, slice, level
     K_CLEAR_RECT = 44, // target, first slice, level, slices, type (0 float, 1 unsigned, 2 signed), x|y, w|h, v0|v1, v2|v3
-    K_DETILE_BC = 45, // src_buf, src_off, dst_buf, dst_off, 12 packed u64 words (24 u32 DetileParams)
+    K_DETILE_BC = 46, // src_buf, src_off, dst_buf, dst_off, 12 packed u64 words (24 u32 DetileParams)
  // slot, src_buf, src_off, stride, max_rects, elems_len, elems...
 };
 
